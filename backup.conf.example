@@ -1,0 +1,27 @@
+# Configurações do script de backup Proxmox
+# Copie para /etc/backup-proxmox/backup.conf e ajuste os valores
+
+# UUID do HD externo (obtenha com: blkid)
+MOUNT_UUID="UUUUUUUUUU-UUUUUUUUUUU-IIIIIII-DDDDDD-000000000000"
+
+# Ponto de montagem
+MOUNT_POINT="/mnt/hd-externo"
+
+# IDs das VMs a fazer backup (separados por espaço)
+VM_IDS="100 101 102 103 111"
+
+# Storage de destino configurado no Proxmox
+STORAGE="BKP-NEW"
+
+# Diretório de logs
+LOG_DIR="/var/log/backup-proxmox"
+
+# Retenção de logs em dias
+LOG_RETENTION_DAYS=30
+
+# --- Configurações de e-mail (Amazon SES ou outro SMTP) ---
+SMTP_SERVER="email-smtp.us-east-1.amazonaws.com:587"
+SMTP_USER="AKIAIOSFODNN7EXAMPLE"
+SMTP_PASSWORD="sua-senha-smtp-aqui"
+SENDER="backup@seudominio.com.br"
+RECIPIENTS="admin@seudominio.com.br"
