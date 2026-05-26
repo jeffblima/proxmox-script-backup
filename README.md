@@ -1,42 +1,75 @@
-# Script de Backup do Proxmox - Montagem/Desmontagem de Disco com o Envio de E-mail 
+# Script de Backup do Proxmox - Montagem/Desmontagem de Disco com Envio de E-mail
 
-Gurizada esse o script é para facilitar a vida dos SysAdmin que cuidam de proxmox on-primisse e fazem backup em HD externo. 
-É arquivo simples, sem muita frescura que resolveu um problema tive tempos atrás em em cliente, o qual a premissa era montar o HD, realizar o backup, demontar o HD e enviar e-mail o status da tarefa.
+Galera, esse script é para facilitar a vida dos SysAdmins que cuidam de Proxmox on-premises e fazem backup em HD externo.
 
-Espero que ajude, Valew!
+É um arquivo simples, sem muita frescura, que resolveu um problema que tive tempos atrás em um cliente. A premissa era: montar o HD, realizar o backup, desmontar o HD e enviar e-mail com o status da tarefa.
 
-### Pre-requisitos:
+Espero que ajude. Valew!
 
-#### 1 - Instalar o sendEmail
+## O que o script faz
+
+- Monta o HD externo via UUID
+- Executa o `vzdump` nas VMs configuradas
+- Verifica se os arquivos de backup foram gerados
+- Desmonta o HD externo
+- Envia e-mail com o status via SMTP (Amazon SES ou outro provedor)
+- Gera logs com data/hora e remove logs mais antigos que 30 dias
+- Desmonta o HD automaticamente em caso de erro (trap)
+
+## Pré-requisitos
+
+### 1 - Instalar o sendEmail
 
     apt install sendemail
 
-#### 2 - Criar diretorios para salvar os logs e para a montagem do HD.
+### 2 - Criar diretórios para logs e ponto de montagem do HD
 
-    mkdir /var/log/backup-proxmox/ /mnt/hd-externo
+    mkdir -p /var/log/backup-proxmox /mnt/hd-externo
 
-#### 3 - Identificar o UUID do seu HD externo
+### 3 - Criar o diretório de configuração
+
+    mkdir -p /etc/backup-proxmox
+
+### 4 - Identificar o UUID do seu HD externo
 
     blkid
 
-#### 4 - Criar o script e configurar a parmissão
+### 5 - Criar o arquivo de configuração com as credenciais
 
-    touch /etc/cron.d/vzdump.sh
+Copie o arquivo de exemplo e edite com seus dados:
 
-#### 5 - Copiar o conteudo do script disponibilizado para o seu script
+    cp backup.conf.example /etc/backup-proxmox/backup.conf
+    chmod 600 /etc/backup-proxmox/backup.conf
+    nano /etc/backup-proxmox/backup.conf
 
-[vzdump.sh](https://github.com/jeffblima/proxmox-backup/blob/main/vzdump.sh)
+> **Importante:** Nunca coloque credenciais diretamente no script. Use sempre o arquivo de configuração.
 
-#### 6 - Alterar o UUID, pastas e as demais opções do sendEmail.
+### 6 - Copiar o script para o servidor
 
-#### 7 - Configurar a permissão de execução no scritp
+    cp vzdump.sh /etc/cron.d/vzdump.sh
+
+### 7 - Configurar a permissão de execução no script
 
     chmod +x /etc/cron.d/vzdump.sh
 
-#### 8 - Configurar a cron para executar seu scritp
+### 8 - Configurar o cron para executar o script
 
-    cronta -e
+    crontab -e
+
+Adicione a linha abaixo para executar todos os dias às 02:00:
+
     0 2 * * * /etc/cron.d/vzdump.sh
 
-    **Salvar o arquivo e sair**
-    
+    **Salve o arquivo e saia**
+
+## Configuração via variáveis de ambiente
+
+Todas as opções também podem ser passadas como variáveis de ambiente, útil para containers ou execução manual:
+
+    SMTP_SERVER="smtp.example.com:587" \
+    SMTP_USER="usuario" \
+    SMTP_PASSWORD="senha" \
+    SENDER="backup@exemplo.com" \
+    RECIPIENTS="admin@exemplo.com" \
+    VM_IDS="100 101 102" \
+    /etc/cron.d/vzdump.sh

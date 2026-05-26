@@ -1,66 +1,124 @@
 #!/bin/bash
+set -euo pipefail
 
-BD=/var/log/backup-proxmox/backup.$(date +%d-%m-%Y-%H:%M).log
+# --- Configuração via variáveis de ambiente ou arquivo de config ---
+CONFIG_FILE="${CONFIG_FILE:-/etc/backup-proxmox/backup.conf}"
 
-echo "====================================" >> $BD
-echo "=======INICIO ROTINA DE BACKUP======" >> $BD
-echo "====================================" >> $BD
+if [ -f "$CONFIG_FILE" ]; then
+    # shellcheck source=/dev/null
+    source "$CONFIG_FILE"
+fi
 
-echo "" >> $BD
+SMTP_SERVER="${SMTP_SERVER:-}"
+SMTP_USER="${SMTP_USER:-}"
+SMTP_PASSWORD="${SMTP_PASSWORD:-}"
+SENDER="${SENDER:-}"
+RECIPIENTS="${RECIPIENTS:-}"
 
-echo "Montando HD de Backup" >> $BD
-mount UUID=UUUUUUUUUU-UUUUUUUUUUU-IIIIIII-DDDDDD-000000000000 /tmp/hd_externo/ >> $BD
-echo "=============//================" >> $BD
+VM_IDS="${VM_IDS:-100 111 101 102 103}"
+STORAGE="${STORAGE:-BKP-NEW}"
+MOUNT_UUID="${MOUNT_UUID:-UUUUUUUUUU-UUUUUUUUUUU-IIIIIII-DDDDDD-000000000000}"
+MOUNT_POINT="${MOUNT_POINT:-/mnt/hd-externo}"
+LOG_DIR="${LOG_DIR:-/var/log/backup-proxmox}"
+LOG_RETENTION_DAYS="${LOG_RETENTION_DAYS:-30}"
 
-echo "" >> $BD
+# --- Setup de log ---
+mkdir -p "$LOG_DIR"
+BD="$LOG_DIR/backup.$(date +%d-%m-%Y-%H:%M).log"
 
-if [ $(df -h | grep hd_externo | wc -l) == 1 ]; then
-        echo "HD Montado" >> $BD
-        echo "=============//================" >> $BD
-        df -h >> $BD
-        echo "=============//================" >> $BD
-        echo "Realizando Backup" >> $BD
-        vzdump 100 111 101 102 103 --compress lzo --mailnotification always --storage BKP-NEW --mode snapshot --mailto email@dominio.com.br >> $BD
-        echo "=============//================" >> $BD
-        echo "Arquivos de Backup" >> $BD
-        echo "=============//================" >> $BD
-        ls -lh /tmp/hd_externo/dump/ >> $BD
-        echo "=============//================" >> $BD
-        echo "Backup Finalizado" >> $BD
-        echo "=============//================" >> $BD
+log() {
+    echo "$1" >> "$BD"
+}
+
+separator() {
+    log "=============//================"
+}
+
+# --- Limpeza de logs antigos ---
+find "$LOG_DIR" -name "backup.*.log" -mtime +"$LOG_RETENTION_DAYS" -delete 2>/dev/null || true
+
+# --- Trap para desmontar HD em caso de erro ---
+cleanup() {
+    local exit_code=$?
+    if df -h | grep -q "$MOUNT_POINT"; then
+        log "Erro detectado — desmontando HD de backup"
+        umount "$MOUNT_POINT" >> "$BD" 2>&1 || true
+    fi
+    exit "$exit_code"
+}
+trap cleanup EXIT
+
+log "===================================="
+log "=======INICIO ROTINA DE BACKUP======"
+log "===================================="
+log ""
+
+# --- Montagem do HD ---
+log "Montando HD de Backup"
+mount "UUID=$MOUNT_UUID" "$MOUNT_POINT" >> "$BD" 2>&1
+separator
+
+log ""
+
+if df -h | grep -q "$MOUNT_POINT"; then
+    log "HD Montado"
+    separator
+    df -h >> "$BD"
+    separator
+    log "Realizando Backup das VMs: $VM_IDS"
+    # shellcheck disable=SC2086
+    vzdump $VM_IDS \
+        --compress lzo \
+        --mailnotification always \
+        --storage "$STORAGE" \
+        --mode snapshot \
+        --mailto "$RECIPIENTS" >> "$BD" 2>&1
+    separator
+    log "Arquivos de Backup"
+    separator
+    ls -lh "$MOUNT_POINT/dump/" >> "$BD"
+    separator
+    log "Backup Finalizado"
+    separator
 else
-    echo "HD não montado" >> $BD
-        echo "=============//================" >> $BD
-        echo "Finalizando Rotina" >> $BD
-        echo "=============//================" >> $BD
-        df -h >> $BD
-        exit;
-fi;
+    log "HD não montado"
+    separator
+    log "Finalizando Rotina com erro"
+    separator
+    df -h >> "$BD"
+    exit 1
+fi
 
+# --- Verificar status do backup ---
 STATUS="BACKUP REALIZADO COM SUCESSO"
-if [ $(ls -lh /tmp/hd_externo/dump/ | grep $(date +%Y_%m_%d) | grep tar.lzo | wc -l) == 0 ]; then
-        STATUS="ERRO NO BACKUP"
-fi;
+if [ "$(ls -lh "$MOUNT_POINT/dump/" | grep "$(date +%Y_%m_%d)" | grep -c "tar.lzo")" -eq 0 ]; then
+    STATUS="ERRO NO BACKUP"
+fi
 
+# --- Desmontar HD ---
+log "Desmontando HD de Backup"
+umount "$MOUNT_POINT" >> "$BD" 2>&1
+separator
+df -h >> "$BD"
+separator
 
-echo "Desmontando HD de Backup" >> $BD
-umount UUID=UUUUUUUUUU-UUUUUUUUUUU-IIIIIII-DDDDDD-000000000000 >> $BD
-echo "=============//================" >> $BD
-df -h >> $BD
-echo "=============//================" >> $BD
+log ""
+log "============Enviando E-mail com Status da Tarefa==========="
 
-echo "" >>$BD
+SUBJECT="BACKUP PROXMOX - $STATUS"
+MESSAGE="$STATUS"
 
-echo "============Enviando E-mail com Status da Tarefa===========" >> $BD
+if [ -z "$SMTP_SERVER" ] || [ -z "$SMTP_USER" ] || [ -z "$SMTP_PASSWORD" ] || [ -z "$SENDER" ] || [ -z "$RECIPIENTS" ]; then
+    log "AVISO: Configurações de e-mail incompletas. E-mail não enviado."
+    exit 0
+fi
 
-SMTP_SERVER=email-smtp.us-east-1.amazonaws.com:587
-USER=AKI****************ALQ
-PASSWORD=AmILFg***************************EkTV/o
-SENDER=email@dominio.com.br
-SUBJECT="ASSUNTO "$STATUS
-MESSAGE=$STATUS
-ANEXO=$BD
-#RECIPIENTS=$2
-RECIPIENTS=email@dominio.com.br
-
-/usr/bin/sendEmail -v -s $SMTP_SERVER -xu $USER -xp $PASSWORD -f $SENDER -u $SUBJECT -t $RECIPIENTS -m $MESSAGE -a $ANEXO
+/usr/bin/sendEmail -v \
+    -s "$SMTP_SERVER" \
+    -xu "$SMTP_USER" \
+    -xp "$SMTP_PASSWORD" \
+    -f "$SENDER" \
+    -u "$SUBJECT" \
+    -t "$RECIPIENTS" \
+    -m "$MESSAGE" \
+    -a "$BD" >> "$BD" 2>&1 || log "AVISO: Falha ao enviar e-mail"
